@@ -5,6 +5,7 @@ import type { ClientId } from '../domain/client-features'
 import type { HooksTrust } from '../view/hooks-trust'
 import { presentedSession } from '../view/session-presentation'
 import { HERDR_FORMAT } from './herdr'
+import type { LinkMode } from '../domain/link-mode'
 
 /**
  * Who publishes a session for the Herdr look, and when. `agent` is the name the shared texts use, as in "Tell Claude".
@@ -22,6 +23,8 @@ export type EnvelopeSource = {
   terminal: string
   writtenAt: number
   projectFolder?: string
+  /** The host's copy mode, while its links config asks it to copy links wherever it would open one. */
+  links?: LinkMode
   /** Whether the host has a PR fetch running for the session, which the saved session does not hold. */
   isFetchingPrs?: boolean
   /** Whether the host could not read the session's saved inbox, so its asks and findings may be missing. */

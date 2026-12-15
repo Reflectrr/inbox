@@ -4,6 +4,7 @@ import { transcriptCatchUpPrompt } from '../domain/catch-up-text'
 import type { Host } from '../domain/model-text'
 import type { GhRun, PrShared } from '../domain/pr-fetch'
 import type { Effect } from '../view/press-reducer'
+import type { LinkMode } from '../domain/link-mode'
 import type { AnswerMessage } from '../domain/press-messages'
 import type { DelegateSession } from '../remote/hc-terminals'
 import { parsedReply, applied } from './session-turns'
@@ -107,6 +108,11 @@ export type SessionHost<S extends Session> = {
   isDeliveryHeldUntilRun?: boolean
   /** Throws when `deliver` could not start. Run before a sent record is saved, so a message that cannot go leaves no record. */
   prepare?(s: S): Promise<void>
+  /**
+   * The host's copy mode, read from its links config, or null when its opens open. A press then copies a link wherever
+   * it would open one. Absent in a host with no links config.
+   */
+  linkMode?(): Promise<LinkMode | null>
   /** Opens a link or path, copies text, or scrolls the conversation to a row. Returns why it could not, or null. */
   perform(s: S, effect: Extract<Effect, { kind: 'open' | 'copy' | 'scroll' }>): Promise<string | null>
   /**

@@ -38,6 +38,7 @@ import { sessionView } from '../../core/view/session-view'
 import { NO_SYNC_INPUTS } from '../../core/view/sync-state'
 import { NO_HOLDS } from '../../core/view/timing'
 import { SETTLED_MS } from '../../core/view/timing'
+import { linksField } from './mod-links'
 
 /** The drawn conversation, as a report reads it when its turn comes. `root` is the folder its opens resolve against. */
 type DrawnForHerdr = {
@@ -316,6 +317,7 @@ export async function publishToHerdr(
             terminal: target.terminal,
             writtenAt: now,
             projectFolder: root,
+            ...linksField(),
             isFetchingPrs: session.prViews.isFetching,
             isReadFailed: isUnread,
             isSendHeld,

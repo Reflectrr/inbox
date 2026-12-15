@@ -3,6 +3,7 @@ import { type ScreenTab, screenText } from '../../core/domain/inbox-text'
 import type { Mod } from './mod-ports'
 import { conversation, drawnSession } from './mod-sessions'
 import { paneState } from './mod-state'
+import { currentLinkMode } from './mod-links'
 import { modUiOf } from './mod-ui'
 import { CLAUDE_CODE } from '../../core/domain/model-text'
 import { sessionView, type SessionView } from '../../core/view/session-view'
@@ -72,11 +73,17 @@ export async function drawnState(
 
   const drawnFrom = drawnSession(session, drawn, demo !== null, now)
   const dialog = demo === null ? (dialogs[0] ?? null) : null
-  const shared = sessionView(drawnFrom, now, SETTLED_MS, holdsOf(ui, now), notes, canScrollConversation, {
-    ...NO_SYNC_INPUTS,
-    isReadFailed: isUnread,
-    isDemo: demo !== null,
-  })
+  const shared = sessionView(
+    drawnFrom,
+    now,
+    SETTLED_MS,
+    holdsOf(ui, now),
+    notes,
+    canScrollConversation,
+    { ...NO_SYNC_INPUTS, isReadFailed: isUnread, isDemo: demo !== null },
+    null,
+    demo === null ? currentLinkMode() : null,
+  )
   const view = withDialogRow(shared, dialog, CLAUDE_CODE.agent)
 
   return {

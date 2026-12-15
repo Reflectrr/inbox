@@ -23,6 +23,10 @@ export const EXACT_WEB: LookTable = {
     'prs-empty-hint': { kind: 'full' },
     'gh-signed-out-notice': { kind: 'full' },
     'gitlab-mrs': { kind: 'full' },
+    'copy-links': {
+      kind: 'unsupported',
+      reason: 'Reads no copy mode from the session it shows, so its opens open.',
+    },
     'link-open-rule': {
       kind: 'different',
       reason:

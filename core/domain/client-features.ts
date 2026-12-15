@@ -21,6 +21,7 @@ export type FeatureId =
   | 'gh-signed-out-notice'
   | 'gitlab-mrs'
   | 'link-open-rule'
+  | 'copy-links'
   | 'fork-ledger'
   | 'band-and-stop-rows'
   | 'exchange-trigger'

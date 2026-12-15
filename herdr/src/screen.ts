@@ -120,6 +120,7 @@ export const readView = (
       machine === null
         ? null
         : { name: machine, projectFolder: read.projectFolder, recordsLookCopies: read.recordsLookCopies },
+      read.links,
     ),
     read.openDialog,
     read.envelope.agent,

@@ -13,6 +13,7 @@ import { readDurableSession, readSettledSession } from './mod-saves'
 import { changeSession } from './mod-session-write'
 import { isCurrent, type Owner, updating } from './mod-sessions'
 import { sessionState } from './mod-state'
+import { loadLinkMode } from './mod-links'
 import { openTarget } from '../../core/domain/open-targets'
 import { COPY_FAILURES } from '../pane/pane-keys'
 import { isCompareInBackground } from '../../core/domain/press-messages'
@@ -169,6 +170,7 @@ function sessionHost(
     ask: (prompt, system, _kind, report) => askInboxModel(m, prompt, system, 45_000, report),
     deliver: (_s, text, deliveryId) => deliver(m, owner, text, deliveryId),
     isDeliveryHeldUntilRun: true,
+    linkMode: () => loadLinkMode(m.commands),
     perform: async (_s, effect) => (opts.surface ? perform(m, effect, opts.surface) : COPY_FAILURES['no-surface']),
     refreshPrs: opts.refreshPrs,
     fetchPrsInBackground: () => void m.fetchPrs(true).catch(() => undefined),

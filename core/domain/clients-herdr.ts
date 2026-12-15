@@ -19,6 +19,7 @@ export const HERDR: LookTable = {
     'prs-empty-hint': { kind: 'full' },
     'gh-signed-out-notice': { kind: 'full' },
     'gitlab-mrs': { kind: 'full' },
+    'copy-links': { kind: 'full' },
     'link-open-rule': { kind: 'full' },
     'fork-ledger': { kind: 'host' },
     'band-and-stop-rows': {

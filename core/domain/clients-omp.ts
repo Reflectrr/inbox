@@ -28,6 +28,10 @@ export const OMP: Client = {
     'prs-empty-hint': { kind: 'full' },
     'gh-signed-out-notice': { kind: 'full' },
     'gitlab-mrs': { kind: 'full' },
+    'copy-links': {
+      kind: 'unsupported',
+      reason: 'Reads no links config, so its opens open.',
+    },
     'link-open-rule': { kind: 'full' },
     'fork-ledger': { kind: 'full' },
     'band-and-stop-rows': {

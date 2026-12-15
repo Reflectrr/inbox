@@ -8,6 +8,10 @@ export type EngineCalls = CommandCalls & {
   list: (folder: string) => Promise<{ name: string }[]>
   home: () => Promise<string | null | undefined>
   configDir: () => Promise<string | null | undefined>
+  /** Reads a file's text. Absent in a test world that reads no files. */
+  read?: (path: string) => Promise<string>
+  /** `XDG_CONFIG_HOME`. Absent in a test world that has none. */
+  xdgConfigHome?: () => Promise<string | null | undefined>
 }
 
 /** The engine has no call that removes a file, so removing runs `rm` and `rmdir`. */

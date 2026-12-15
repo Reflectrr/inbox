@@ -4,6 +4,7 @@ import type { HerdrEnvelope } from './herdr-envelope'
 import type { OpenDialog } from '../view/dialog-row'
 import { upgradeSession } from '../view/session-files'
 import type { SavedSession } from '../view/session-files'
+import { linkModeField, type LinkMode } from '../domain/link-mode'
 
 /**
  * A published session file, read. `missing`: no file, as before the host's first write or after the session ended.
@@ -12,6 +13,7 @@ import type { SavedSession } from '../view/session-files'
  * `lastPress`: the last press file the host handled, and whether it applied, found its row already changed, or was
  * refused, with why.
  * `projectFolder`: the absolute folder the host opens a relative path against, or null when the host gave none.
+ * `links`: the host's copy mode, or null when its opens open. A file from a host that does not say reads as null.
  * `isFetchingPrs`: the host had a PR fetch running. A file from a host that does not say reads as not fetching.
  * `isReadFailed`: the host could not read the saved inbox. A file from a host that does not say reads as read.
  * `isSendHeld`: Claude Code holds the inbox's messages after the person stopped the session. A file from a host that
@@ -34,6 +36,7 @@ export type ReadSession =
       recordsLookCopies: boolean
       lastPress: LastPress | null
       projectFolder: string | null
+      links: LinkMode | null
       isFetchingPrs: boolean
       isReadFailed: boolean
       isSendHeld: boolean
@@ -86,6 +89,7 @@ export function readSession(text: string | null): ReadSession {
     lastPress: lastPressOf(file.lastPress),
     projectFolder:
       typeof file.projectFolder === 'string' && file.projectFolder.startsWith('/') ? file.projectFolder : null,
+    links: linkModeField(file.links),
     isFetchingPrs: file.isFetchingPrs === true,
     isReadFailed: file.isReadFailed === true,
     isSendHeld: file.isSendHeld === true,

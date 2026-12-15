@@ -5,6 +5,7 @@ import { ago, cutLine } from '../domain/text'
 import { capitalized } from '../domain/press-labels'
 import type { HelpStep } from '../domain/help-steps'
 import type { OtherMachine } from '../domain/other-machine'
+import type { LinkMode } from '../domain/link-mode'
 import type { EarlierLine } from '../domain/earlier-answers'
 import type { RowPress } from '../domain/presses'
 import { offersUndo } from './pressed'
@@ -163,6 +164,8 @@ export type RowView = {
   steps: HelpStep[]
   /** The Herdr machine the session runs on, when a look on another computer shows it, else null. */
   otherMachine: OtherMachine | null
+  /** The session host's copy mode, when its opens copy links instead. */
+  links?: LinkMode | null
   state: RowState
   feedback: Feedback | null
   actions: ActionView[]

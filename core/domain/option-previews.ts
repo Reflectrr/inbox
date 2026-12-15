@@ -4,12 +4,16 @@ import type { Help, Item } from '../../types'
 import type { Effect } from '../view/press-reducer'
 import { pathCopy } from './other-machine'
 import type { OtherMachine } from './other-machine'
+import { copiedEffects, type LinkMode } from './link-mode'
 
 export const OPEN_PREVIEWS_LABEL = 'Open previews'
 
-/** The previews button's label. A look on another computer copies the page's path, since the page is on the session's machine. */
-export const previewsLabel = (there: OtherMachine | null) =>
-  there === null ? OPEN_PREVIEWS_LABEL : 'Copy path to previews'
+/**
+ * The previews button's label. A host in copy mode, `links`, copies the page's link. A look on another computer copies
+ * the page's path, since the page is on the session's machine.
+ */
+export const previewsLabel = (there: OtherMachine | null, links: LinkMode | null = null) =>
+  links !== null ? 'Copy link to previews' : there === null ? OPEN_PREVIEWS_LABEL : 'Copy path to previews'
 
 /** A preview the page can show: an absolute file path or an https link. */
 function previewTarget(text: string): string | null {
@@ -58,11 +62,16 @@ export function hasPreviews(item: Pick<Item, 'options' | 'optionPreviews'>): boo
 }
 
 /**
- * What Open previews opens: the item's page, which its host wrote. None when the host wrote no page. A look on another
- * computer, `there`, copies the page's path instead.
+ * What Open previews opens: the item's page, which its host wrote. None when the host wrote no page. A host in copy
+ * mode, `links`, copies the page's link. A look on another computer, `there`, copies the page's path instead.
  */
-export function previewEffects(item: Pick<Item, 'previewPage'>, there: OtherMachine | null = null): Effect[] {
+export function previewEffects(
+  item: Pick<Item, 'previewPage'>,
+  there: OtherMachine | null = null,
+  links: LinkMode | null = null,
+): Effect[] {
   if (!item.previewPage) return []
+  if (links !== null) return copiedEffects([{ kind: 'open', target: item.previewPage, name: 'previews' }], links)
 
   return there === null
     ? [{ kind: 'open', target: item.previewPage, name: 'previews' }]

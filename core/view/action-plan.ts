@@ -4,6 +4,7 @@ import { stepIconKind } from '../domain/help-steps'
 import { previewsLabel } from '../domain/option-previews'
 import type { HelpStep } from '../domain/help-steps'
 import type { OtherMachine } from '../domain/other-machine'
+import type { LinkMode } from '../domain/link-mode'
 import type { RowPress } from '../domain/presses'
 import type { PrPress } from './pr-press'
 import type { DrawnPr } from './pr-views'
@@ -79,7 +80,14 @@ function prUndos(prs: readonly DrawnPr[]): ShownUndo[] {
 }
 
 export function actionsOf(
-  row: { id: string; item: Item | null; finding: Finding | null; steps: HelpStep[]; otherMachine: OtherMachine | null },
+  row: {
+    id: string
+    item: Item | null
+    finding: Finding | null
+    steps: HelpStep[]
+    otherMachine: OtherMachine | null
+    links?: LinkMode | null
+  },
   last: LastAction | undefined,
   state: RowState,
   feedback: Feedback | null,
@@ -177,7 +185,9 @@ export function actionsOf(
         isFolded: isFolding && n >= OPTIONS_FOLD_AT - 1,
       }),
     ),
-    ...(item.previewPage ? [action({ action: 'previews', id }, previewsLabel(row.otherMachine), 'local')] : []),
+    ...(item.previewPage
+      ? [action({ action: 'previews', id }, previewsLabel(row.otherMachine, row.links ?? null), 'local')]
+      : []),
     ...stepActions,
     action({ action: 'type', id, text: '' }, 'Reply', 'mark'),
     ...explainActions,

@@ -8,6 +8,7 @@ import type { Effect } from '../view/press-reducer'
 import { namedPrs, parseRef } from './pr-refs'
 import { prName, prNumberText, prUrlOf } from './forge'
 import { clipLabel } from './text'
+import { copiedHelps, type LinkMode } from './link-mode'
 
 /**
  * A command can be any length, and its button copies or runs all of it, so a step with no name shows the command's start:
@@ -172,11 +173,32 @@ function stepThere(s: HelpStep, there: OtherMachine): HelpStep {
   return { label: only && kept.length === 1 ? helpLabel(only) : s.label, step: kept, hostLabel: s.label }
 }
 
-/** A row's steps. `there` is the session's machine when the look runs on another computer, else null. */
-export function stepsOf(item: Item, prs: SessionPrs, there: OtherMachine | null = null): HelpStep[] {
-  const all = [...steps(item.helps.map(h => withLinkName(h, prs))), ...prSteps(item, prs)]
+/**
+ * A step as a host in copy mode draws it: one that opens links or files copies their links instead. A press names it
+ * by the label it has without copy mode, which the host checks.
+ */
+function stepCopied(s: HelpStep, links: LinkMode): HelpStep {
+  const step = copiedHelps(s.step, links)
+  if (step.length === s.step.length && step.every((h, n) => h === s.step[n])) return s
+  const [only] = step
 
-  return there === null ? all : all.map(s => stepThere(s, there))
+  return { label: only && step.length === 1 ? helpLabel(only) : s.label, step, hostLabel: s.label }
+}
+
+/**
+ * A row's steps. `there` is the session's machine when the look runs on another computer, else null. `links` is the
+ * session host's copy mode, or null when its opens open.
+ */
+export function stepsOf(
+  item: Item,
+  prs: SessionPrs,
+  there: OtherMachine | null = null,
+  links: LinkMode | null = null,
+): HelpStep[] {
+  const all = [...steps(item.helps.map(h => withLinkName(h, prs))), ...prSteps(item, prs)]
+  const copied = links === null ? all : all.map(s => stepCopied(s, links))
+
+  return there === null ? copied : copied.map(s => stepThere(s, there))
 }
 
 export function stepIconKind(step: HelpStep | undefined): 'run' | 'copy' | 'open' | undefined {
@@ -207,11 +229,11 @@ export function stepEffects(item: Item, step: HelpStep): Effect[] {
 
 /** The opens and copies a Local press on a row runs, which a look shows as pending as soon as it is pressed. */
 export function localEffects(
-  row: { item: Item | null; steps: readonly HelpStep[]; otherMachine: OtherMachine | null },
+  row: { item: Item | null; steps: readonly HelpStep[]; otherMachine: OtherMachine | null; links?: LinkMode | null },
   press: { action: string; step?: number },
 ): Effect[] {
   if (!row.item) return []
-  if (press.action === 'previews') return previewEffects(row.item, row.otherMachine)
+  if (press.action === 'previews') return previewEffects(row.item, row.otherMachine, row.links ?? null)
   const step = press.action === 'step' && press.step !== undefined ? row.steps[press.step] : undefined
 
   return step ? stepEffects(row.item, step) : []

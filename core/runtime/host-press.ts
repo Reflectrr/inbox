@@ -27,6 +27,8 @@ import type { SessionHost } from './session-host'
 import type { RanPart } from '../remote/herdr-press-file'
 import { checkPrFirst, wakeForDone, withoutCheck } from './host-press-checks'
 import type { WakeHost } from './host-press-checks'
+import { copiedEffects, type LinkMode } from '../domain/link-mode'
+import { pendingResult } from '../view/pressed'
 
 /**
  * Runs what waited for the settle window to pass: the answers and Fixes held for Undo, then the Done message.
@@ -74,7 +76,27 @@ export type PressHost<S extends Session> = Pick<
   | 'compareInBackground'
   | 'settleWindowMs'
   | 'supportsResume'
+  | 'linkMode'
 >
+
+/**
+ * A press as a host in copy mode runs it: its opens copy their links, and its row's pending result names the copy, so
+ * the row reads "Copying link to …" and not "Opening …".
+ */
+function copiedPress(r: Pressed, links: LinkMode, at: number): Pressed {
+  const effects = copiedEffects(r.effects, links)
+  if (effects.length === r.effects.length && effects.every((e, n) => e === r.effects[n])) return r
+  const parts = pendingResult(effects, at).parts
+  const lasts = Object.fromEntries(
+    Object.entries(r.lasts).map(([id, last]) =>
+      last.result?.state === 'pending' && last.result.parts.some(part => part.kind === 'open')
+        ? [id, { ...last, result: { ...last.result, parts } }]
+        : [id, last],
+    ),
+  )
+
+  return { ...r, effects, lasts }
+}
 
 /** A press that is saved, with what it still runs. */
 type StartedPress = {
@@ -122,6 +144,7 @@ export async function startPress<S extends Session>(
   const isSecondPressOnHeld = !isPrPress(p) && p.action !== 'undo' && isHeldSend((await host.read()).lastActions[rowId])
   if (isSecondPressOnHeld && !isStale) await releaseHeldSendEarly(host, rowId)
   const localPressId = commandId ?? host.newId()
+  const links = (await host.linkMode?.()) ?? null
   let isUnconfirmed = false
   let isRowFailed = false
   let copy: PressOutcome['copy'] = null
@@ -221,11 +244,12 @@ export async function startPress<S extends Session>(
       if (error) return s
       const at =
         typeof pressedAt === 'number' && Number.isFinite(pressedAt) && pressedAt > 0 ? Math.min(pressedAt, now) : now
-      const r = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, host, localPressId)
-      if ('stale' in r) {
+      const applied = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, host, localPressId)
+      if ('stale' in applied) {
         note = 'stale'
         return s
       }
+      const r = links ? copiedPress(applied, links, at) : applied
       const firstSend = r.effects.find(e => e.kind === 'send')
       const deliveryId = firstSend ? (commandId ? `${commandId}:send` : host.newId()) : undefined
       const lasts = withRan(r.lasts, rowId, ran)
@@ -255,7 +279,7 @@ export async function startPress<S extends Session>(
         at,
         deliveryId,
         undone: undoneId && { id: undoneId, before: s },
-        opensTrackedPr: opensTrackedPr(s, r.effects),
+        opensTrackedPr: opensTrackedPr(s, applied.effects),
       })
       if (!firstSend || !deliveryId) return next
 

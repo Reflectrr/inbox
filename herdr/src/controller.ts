@@ -17,6 +17,7 @@ import { rowSignature } from './out'
 import type { Out } from './out'
 import { foldClickOpens } from './fold-all'
 import type { PressTarget } from './press-queue'
+import { copiedEffects } from '../../core/domain/link-mode'
 
 /** The Herdr look pulses running marks on the GPU, steps title tints, and times Undo from the session's close. */
 export const HERDR_LOOK: LookConfig = { runningMarks: 'pulse', titleTint: 'steps', undoClock: 'session' }
@@ -147,7 +148,13 @@ export function pressSending(
   const label =
     p.action !== 'type' ? (b?.label ?? '') : isGoal && view ? goalSubmitLabel(view.statusPage) : ROW_COPY.send
   const reply = p.action === 'type' && !isGoal ? p.text.trim() : undefined
-  const options = { effects: d?.effects ?? [], label, kind: d?.kind ?? null, uiPressId: c.pressId }
+  const effects = d?.effects ?? []
+  const options = {
+    effects: read?.links ? copiedEffects(effects, read.links) : effects,
+    label,
+    kind: d?.kind ?? null,
+    uiPressId: c.pressId,
+  }
 
   return { target, options: reply === undefined ? options : { ...options, reply } }
 }

@@ -7,6 +7,7 @@ import { baseName } from '../domain/open-targets'
 import { stepsOf } from '../domain/help-steps'
 import type { SessionPrs } from '../domain/help-steps'
 import type { OtherMachine } from '../domain/other-machine'
+import type { LinkMode } from '../domain/link-mode'
 import { lastThere } from './other-machine-last'
 import { isFixSent, isHandedOff } from '../domain/last-actions'
 import { isHeldSend, isUndoable } from './pressed'
@@ -41,6 +42,8 @@ export type ViewInput = {
   sessionPrs: SessionPrs
   /** The Herdr machine the session runs on, when a look on another computer shows it. Other looks pass none. */
   otherMachine?: OtherMachine | null
+  /** The session host's copy mode, when its opens copy links instead. */
+  links?: LinkMode | null
   /** How long a settled row offers Undo. */
   settleWindowMs: number
   status: ItemStatus
@@ -124,6 +127,7 @@ export function inboxView({
   collapsed = [],
   canScrollConversation = false,
   otherMachine = null,
+  links = null,
 }: ViewInput): InboxView {
   const isFindingId = (id: string) =>
     ledger.findings.some(f => f.id === id) || ledger.closedFindings.some(f => f.id === id)
@@ -323,8 +327,9 @@ export function inboxView({
       replyKind: item.kind === 'question' ? 'answer' : 'reply',
       item,
       finding: null,
-      steps: stepsOf(item, sessionPrs, otherMachine),
+      steps: stepsOf(item, sessionPrs, otherMachine, links),
       otherMachine,
+      links,
     })
   }
   const questionRows = questions.map(itemRow)
