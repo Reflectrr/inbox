@@ -1556,9 +1556,100 @@ var pathCopy = (path, name, there) => ({
 });
 var linkCopy = (url, name) => isLoopbackLink(url) ? { text: url, name: `link to ${name}` } : null;
 
+// ../core/domain/open-targets.ts
+function baseName(path) {
+  return path.replace(/\/+$/, "").split("/").pop() ?? path;
+}
+function localPath(raw, root, home) {
+  if (raw.startsWith("~/"))
+    return home + raw.slice(1);
+  if (raw.startsWith("/"))
+    return raw;
+  return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
+}
+var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
+function openCommands(path, isFile, isExecutable) {
+  if (!isFile || isExecutable || LAUNCHES.test(path))
+    return { argv: ["open", "-R", path], fallback: null };
+  return { argv: ["open", path], fallback: ["open", "-t", path] };
+}
+var OPEN_TIMEOUT_MS = 1e4;
+async function openTarget(run, probe, target, root, home) {
+  const open = (argv) => run(argv, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
+  const failure = (r) => r.stderr.trim() || `open exited ${r.code}`;
+  if (/^https?:\/\//.test(target)) {
+    const r = await open(["open", target]);
+    return r.code === 0 ? null : failure(r);
+  }
+  const path = localPath(target, root || "/", home);
+  const info = await probe.stat(path);
+  if (!info)
+    return "it no longer exists";
+  const isFile = info.isFile();
+  const isExecutable = isFile && await probe.isExecutable(path);
+  const { argv, fallback } = openCommands(path, isFile, isExecutable);
+  const r = await open(argv);
+  const retry = r.code !== 0 && fallback ? await open(fallback) : r;
+  return retry.code === 0 ? null : failure(retry);
+}
+
+// ../core/domain/link-mode.ts
+var isUrl = (target) => /^https?:\/\//i.test(target);
+function absolute(path, mode) {
+  if (path.startsWith("/"))
+    return path;
+  if (path.startsWith("~/"))
+    return mode.home ? mode.home.replace(/\/$/, "") + path.slice(1) : path;
+  if (!mode.folder)
+    return path;
+  return `${mode.folder.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`;
+}
+function linkOf(target, mode) {
+  if (isUrl(target))
+    return target;
+  const full = absolute(target, mode);
+  if (!full.startsWith("/"))
+    return target;
+  const path = full.split("/").map(encodeURIComponent).join("/");
+  return mode.template.split("{path}").join(path);
+}
+var linksName = (names) => names.length === 1 ? `link to ${names[0]}` : `${names.length} links`;
+var helpTarget = (h) => h.kind === "open" ? h.path : h.kind === "link" ? h.url : null;
+var helpName = (h) => h.kind === "open" ? baseName(h.path) : h.kind === "link" ? h.name ?? new URL(h.url).host : "";
+function copiedHelps(helps, mode) {
+  const opens = helps.filter((h) => helpTarget(h) !== null);
+  if (opens.length === 0)
+    return [...helps];
+  if (helps.some((h) => h.kind === "copy"))
+    return helps.filter((h) => helpTarget(h) === null);
+  const copy = {
+    kind: "copy",
+    text: opens.map((h) => linkOf(helpTarget(h), mode)).join(`
+`),
+    name: linksName(opens.map(helpName))
+  };
+  return helps.flatMap((h) => h === opens[0] ? [copy] : opens.includes(h) ? [] : [h]);
+}
+function copiedEffects(effects, mode) {
+  const opens = effects.filter((e) => e.kind === "open");
+  if (opens.length === 0)
+    return [...effects];
+  const rest = effects.filter((e) => e.kind !== "open");
+  if (rest.some((e) => e.kind === "copy"))
+    return rest;
+  const copy = {
+    kind: "copy",
+    text: opens.map((e) => linkOf(e.target, mode)).join(`
+`),
+    name: linksName(opens.map((e) => e.name)),
+    isCommand: false
+  };
+  return effects.flatMap((e) => e === opens[0] ? [copy] : e.kind === "open" ? [] : [e]);
+}
+
 // ../core/domain/option-previews.ts
 var OPEN_PREVIEWS_LABEL = "Open previews";
-var previewsLabel = (there) => there === null ? OPEN_PREVIEWS_LABEL : "Copy path to previews";
+var previewsLabel = (there, links = null) => links !== null ? "Copy link to previews" : there === null ? OPEN_PREVIEWS_LABEL : "Copy path to previews";
 function previewTarget(text) {
   return /^\/\S/.test(text) || /^https:\/\/\S+$/i.test(text) ? text : null;
 }
@@ -1585,9 +1676,11 @@ function isPreviewStep(help, previews) {
 function hasPreviews(item) {
   return item.options.some((o) => item.optionPreviews?.[o] !== undefined);
 }
-function previewEffects(item, there = null) {
+function previewEffects(item, there = null, links = null) {
   if (!item.previewPage)
     return [];
+  if (links !== null)
+    return copiedEffects([{ kind: "open", target: item.previewPage, name: "previews" }], links);
   return there === null ? [{ kind: "open", target: item.previewPage, name: "previews" }] : [{ kind: "copy", ...pathCopy(item.previewPage, "previews", there), isCommand: false }];
 }
 function previewPageData(item) {
@@ -1788,43 +1881,6 @@ function screenTabOf(tab) {
   return { label: TAB_NAMES.find((t) => t.id === tab)?.label ?? tab, isPage: !isRowTab(tab) };
 }
 var ROW_TABS = TAB_NAMES.filter((t) => isRowTab(t.id));
-
-// ../core/domain/open-targets.ts
-function baseName(path) {
-  return path.replace(/\/+$/, "").split("/").pop() ?? path;
-}
-function localPath(raw, root, home) {
-  if (raw.startsWith("~/"))
-    return home + raw.slice(1);
-  if (raw.startsWith("/"))
-    return raw;
-  return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
-}
-var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
-function openCommands(path, isFile, isExecutable) {
-  if (!isFile || isExecutable || LAUNCHES.test(path))
-    return { argv: ["open", "-R", path], fallback: null };
-  return { argv: ["open", path], fallback: ["open", "-t", path] };
-}
-var OPEN_TIMEOUT_MS = 1e4;
-async function openTarget(run, probe, target, root, home) {
-  const open = (argv) => run(argv, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
-  const failure = (r) => r.stderr.trim() || `open exited ${r.code}`;
-  if (/^https?:\/\//.test(target)) {
-    const r = await open(["open", target]);
-    return r.code === 0 ? null : failure(r);
-  }
-  const path = localPath(target, root || "/", home);
-  const info = await probe.stat(path);
-  if (!info)
-    return "it no longer exists";
-  const isFile = info.isFile();
-  const isExecutable = isFile && await probe.isExecutable(path);
-  const { argv, fallback } = openCommands(path, isFile, isExecutable);
-  const r = await open(argv);
-  const retry = r.code !== 0 && fallback ? await open(fallback) : r;
-  return retry.code === 0 ? null : failure(retry);
-}
 
 // ../core/domain/status-limits.ts
 var NAME_WORDS = 3;
@@ -2141,6 +2197,7 @@ var CLAUDE_CODE = {
     "prs-empty-hint": { kind: "full" },
     "gh-signed-out-notice": { kind: "full" },
     "gitlab-mrs": { kind: "full" },
+    "copy-links": { kind: "full" },
     "link-open-rule": { kind: "full" },
     "fork-ledger": { kind: "full" },
     "band-and-stop-rows": { kind: "full" },
@@ -2288,6 +2345,10 @@ var CODEX = {
     },
     "gh-signed-out-notice": { kind: "full" },
     "gitlab-mrs": { kind: "full" },
+    "copy-links": {
+      kind: "unsupported",
+      reason: "Reads no links config, so its opens open."
+    },
     "link-open-rule": { kind: "full" },
     "fork-ledger": {
       kind: "different",
@@ -2465,6 +2526,10 @@ var OMP = {
     "prs-empty-hint": { kind: "full" },
     "gh-signed-out-notice": { kind: "full" },
     "gitlab-mrs": { kind: "full" },
+    "copy-links": {
+      kind: "unsupported",
+      reason: "Reads no links config, so its opens open."
+    },
     "link-open-rule": { kind: "full" },
     "fork-ledger": { kind: "full" },
     "band-and-stop-rows": {
@@ -2718,9 +2783,17 @@ function stepThere(s, there) {
   const [only] = kept;
   return { label: only && kept.length === 1 ? helpLabel(only) : s.label, step: kept, hostLabel: s.label };
 }
-function stepsOf(item, prs, there = null) {
+function stepCopied(s, links) {
+  const step = copiedHelps(s.step, links);
+  if (step.length === s.step.length && step.every((h, n) => h === s.step[n]))
+    return s;
+  const [only] = step;
+  return { label: only && step.length === 1 ? helpLabel(only) : s.label, step, hostLabel: s.label };
+}
+function stepsOf(item, prs, there = null, links = null) {
   const all = [...steps(item.helps.map((h) => withLinkName(h, prs))), ...prSteps(item, prs)];
-  return there === null ? all : all.map((s) => stepThere(s, there));
+  const copied = links === null ? all : all.map((s) => stepCopied(s, links));
+  return there === null ? copied : copied.map((s) => stepThere(s, there));
 }
 function stepIconKind(step) {
   if (!step)
@@ -2751,7 +2824,7 @@ function localEffects(row, press) {
   if (!row.item)
     return [];
   if (press.action === "previews")
-    return previewEffects(row.item, row.otherMachine);
+    return previewEffects(row.item, row.otherMachine, row.links ?? null);
   const step = press.action === "step" && press.step !== undefined ? row.steps[press.step] : undefined;
   return step ? stepEffects(row.item, step) : [];
 }
@@ -4912,7 +4985,7 @@ function commandOf(help) {
 function isCommand(help) {
   return help.kind === "run" || help.kind === "terminal";
 }
-function helpTarget(help) {
+function helpTarget2(help) {
   if (help.kind === "open")
     return `open ${help.path}`;
   if (help.kind === "link")
@@ -4922,7 +4995,7 @@ function helpTarget(help) {
 function withHelp(helps, help) {
   const command = commandOf(help);
   const kept = isCommand(help) ? helps.filter((h) => h.kind !== "copy" || commandOf(h) !== command) : helps;
-  const isCovered = kept.some((h) => helpTarget(h) === helpTarget(help));
+  const isCovered = kept.some((h) => helpTarget2(h) === helpTarget2(help));
   return isCovered || kept.length >= MAX_HELPS ? kept : [...kept, help];
 }
 var KEY_LINE = /^\s*[-*]?\s*(?:(NONE)(?::|\s|$)|(CLOSED|FIXED|ASKED|NEW|UPDATE|HELP|TODO)\s*:)\s*(.*)$/;
@@ -9553,7 +9626,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, canScrollConve
       isPrimary: option === item.rec,
       isFolded: isFolding && n >= OPTIONS_FOLD_AT - 1
     })),
-    ...item.previewPage ? [action({ action: "previews", id }, previewsLabel(row.otherMachine), "local")] : [],
+    ...item.previewPage ? [action({ action: "previews", id }, previewsLabel(row.otherMachine, row.links ?? null), "local")] : [],
     ...stepActions,
     action({ action: "type", id, text: "" }, "Reply", "mark"),
     ...explainActions,
@@ -9721,7 +9794,8 @@ function inboxView({
   undoOut = [],
   collapsed = [],
   canScrollConversation = false,
-  otherMachine = null
+  otherMachine = null,
+  links = null
 }) {
   const isFindingId = (id) => ledger.findings.some((f) => f.id === id) || ledger.closedFindings.some((f) => f.id === id);
   const isItemId = (id) => ledger.items.some((i) => i.id === id) || ledger.closed.some((c) => c.id === id);
@@ -9845,8 +9919,9 @@ function inboxView({
       replyKind: item.kind === "question" ? "answer" : "reply",
       item,
       finding: null,
-      steps: stepsOf(item, sessionPrs, otherMachine),
-      otherMachine
+      steps: stepsOf(item, sessionPrs, otherMachine, links),
+      otherMachine,
+      links
     });
   };
   const questionRows = questions.map(itemRow);
@@ -10447,7 +10522,7 @@ var STORED_KEYS = new Set([
   "finding",
   "option"
 ]);
-function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}, canScrollConversation = false, inputs = NO_SYNC_INPUTS, otherMachine = null) {
+function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}, canScrollConversation = false, inputs = NO_SYNC_INPUTS, otherMachine = null, links = null) {
   const l = s.ledger;
   const lastActions = withoutStalePending(s.lastActions, now);
   const sync = viewSync(s, now, inputs);
@@ -10465,7 +10540,8 @@ function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}, canSc
     lastTypedMessageAt: s.presence.lastTypedMessageAt,
     collapsed,
     canScrollConversation,
-    otherMachine
+    otherMachine,
+    links
   });
   const prs = prTabOf(s, lastActions, now, holds, settleWindowMs, sync.gh);
   const rowIds = [...allRows(inbox).map((r) => r.id), GOAL_KEYS_ID];
@@ -19056,6 +19132,14 @@ async function wakeAfterSettle(host, current) {
   await releaseHeldSends(host, current);
   await wakeForDone(host);
 }
+function copiedPress(r, links, at) {
+  const effects = copiedEffects(r.effects, links);
+  if (effects.length === r.effects.length && effects.every((e, n) => e === r.effects[n]))
+    return r;
+  const parts = pendingResult(effects, at).parts;
+  const lasts = Object.fromEntries(Object.entries(r.lasts).map(([id, last]) => last.result?.state === "pending" && last.result.parts.some((part) => part.kind === "open") ? [id, { ...last, result: { ...last.result, parts } }] : [id, last]));
+  return { ...r, effects, lasts };
+}
 var refusedPress = (why) => ({
   effects: null,
   finish: async () => ({
@@ -19076,6 +19160,7 @@ async function startPress(host, p, isStale, holds, commandId, when = [], pressed
   if (isSecondPressOnHeld && !isStale)
     await releaseHeldSendEarly(host, rowId);
   const localPressId = commandId ?? host.newId();
+  const links = await host.linkMode?.() ?? null;
   let isUnconfirmed = false;
   let isRowFailed = false;
   let copy = null;
@@ -19162,11 +19247,12 @@ async function startPress(host, p, isStale, holds, commandId, when = [], pressed
     if (error)
       return s;
     const at = typeof pressedAt === "number" && Number.isFinite(pressedAt) && pressedAt > 0 ? Math.min(pressedAt, now) : now;
-    const r = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, host, localPressId);
-    if ("stale" in r) {
+    const applied = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, host, localPressId);
+    if ("stale" in applied) {
       note = "stale";
       return s;
     }
+    const r = links ? copiedPress(applied, links, at) : applied;
     const firstSend = r.effects.find((e) => e.kind === "send");
     const deliveryId = firstSend ? commandId ? `${commandId}:send` : host.newId() : undefined;
     const lasts = withRan(r.lasts, rowId, ran);
@@ -19186,7 +19272,7 @@ async function startPress(host, p, isStale, holds, commandId, when = [], pressed
       at,
       deliveryId,
       undone: undoneId && { id: undoneId, before: s },
-      opensTrackedPr: opensTrackedPr(s, r.effects)
+      opensTrackedPr: opensTrackedPr(s, applied.effects)
     });
     if (!firstSend || !deliveryId)
       return next;

@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and core/. Do not edit.
-// Built at 2026-12-10T07:26:20.010Z. 663394 characters follow.
+// Built at 2026-12-15T20:33:18.332Z. 666842 characters follow.
 
 // src/main.ts
 import { View } from "gpui-kit";
@@ -902,12 +902,77 @@ var pathCopy = (path, name, there) => ({
 });
 var linkCopy = (url, name) => isLoopbackLink(url) ? { text: url, name: `link to ${name}` } : null;
 
+// ../core/domain/link-mode.ts
+function linkModeField(value) {
+  if (typeof value !== "object" || value === null)
+    return null;
+  const { template, home, folder } = value;
+  const isPathOrNull = (v) => v === null || typeof v === "string" && v.startsWith("/");
+  if (typeof template !== "string" || !template.includes("{path}") || !isPathOrNull(home) || !isPathOrNull(folder))
+    return null;
+  return { template, home, folder };
+}
+var isUrl = (target) => /^https?:\/\//i.test(target);
+function absolute(path, mode) {
+  if (path.startsWith("/"))
+    return path;
+  if (path.startsWith("~/"))
+    return mode.home ? mode.home.replace(/\/$/, "") + path.slice(1) : path;
+  if (!mode.folder)
+    return path;
+  return `${mode.folder.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`;
+}
+function linkOf(target, mode) {
+  if (isUrl(target))
+    return target;
+  const full = absolute(target, mode);
+  if (!full.startsWith("/"))
+    return target;
+  const path = full.split("/").map(encodeURIComponent).join("/");
+  return mode.template.split("{path}").join(path);
+}
+var linksName = (names) => names.length === 1 ? `link to ${names[0]}` : `${names.length} links`;
+var helpTarget = (h) => h.kind === "open" ? h.path : h.kind === "link" ? h.url : null;
+var helpName = (h) => h.kind === "open" ? baseName(h.path) : h.kind === "link" ? h.name ?? new URL(h.url).host : "";
+function copiedHelps(helps, mode) {
+  const opens = helps.filter((h) => helpTarget(h) !== null);
+  if (opens.length === 0)
+    return [...helps];
+  if (helps.some((h) => h.kind === "copy"))
+    return helps.filter((h) => helpTarget(h) === null);
+  const copy = {
+    kind: "copy",
+    text: opens.map((h) => linkOf(helpTarget(h), mode)).join(`
+`),
+    name: linksName(opens.map(helpName))
+  };
+  return helps.flatMap((h) => h === opens[0] ? [copy] : opens.includes(h) ? [] : [h]);
+}
+function copiedEffects(effects, mode) {
+  const opens = effects.filter((e) => e.kind === "open");
+  if (opens.length === 0)
+    return [...effects];
+  const rest = effects.filter((e) => e.kind !== "open");
+  if (rest.some((e) => e.kind === "copy"))
+    return rest;
+  const copy = {
+    kind: "copy",
+    text: opens.map((e) => linkOf(e.target, mode)).join(`
+`),
+    name: linksName(opens.map((e) => e.name)),
+    isCommand: false
+  };
+  return effects.flatMap((e) => e === opens[0] ? [copy] : e.kind === "open" ? [] : [e]);
+}
+
 // ../core/domain/option-previews.ts
 var OPEN_PREVIEWS_LABEL = "Open previews";
-var previewsLabel = (there) => there === null ? OPEN_PREVIEWS_LABEL : "Copy path to previews";
-function previewEffects(item, there = null) {
+var previewsLabel = (there, links = null) => links !== null ? "Copy link to previews" : there === null ? OPEN_PREVIEWS_LABEL : "Copy path to previews";
+function previewEffects(item, there = null, links = null) {
   if (!item.previewPage)
     return [];
+  if (links !== null)
+    return copiedEffects([{ kind: "open", target: item.previewPage, name: "previews" }], links);
   return there === null ? [{ kind: "open", target: item.previewPage, name: "previews" }] : [{ kind: "copy", ...pathCopy(item.previewPage, "previews", there), isCommand: false }];
 }
 
@@ -1073,9 +1138,17 @@ function stepThere(s, there) {
   const [only] = kept;
   return { label: only && kept.length === 1 ? helpLabel(only) : s.label, step: kept, hostLabel: s.label };
 }
-function stepsOf(item, prs, there = null) {
+function stepCopied(s, links) {
+  const step = copiedHelps(s.step, links);
+  if (step.length === s.step.length && step.every((h, n) => h === s.step[n]))
+    return s;
+  const [only] = step;
+  return { label: only && step.length === 1 ? helpLabel(only) : s.label, step, hostLabel: s.label };
+}
+function stepsOf(item, prs, there = null, links = null) {
   const all = [...steps(item.helps.map((h) => withLinkName(h, prs))), ...prSteps(item, prs)];
-  return there === null ? all : all.map((s) => stepThere(s, there));
+  const copied = links === null ? all : all.map((s) => stepCopied(s, links));
+  return there === null ? copied : copied.map((s) => stepThere(s, there));
 }
 function stepIconKind(step) {
   if (!step)
@@ -1106,7 +1179,7 @@ function localEffects(row, press) {
   if (!row.item)
     return [];
   if (press.action === "previews")
-    return previewEffects(row.item, row.otherMachine);
+    return previewEffects(row.item, row.otherMachine, row.links ?? null);
   const step = press.action === "step" && press.step !== undefined ? row.steps[press.step] : undefined;
   return step ? stepEffects(row.item, step) : [];
 }
@@ -3210,7 +3283,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, canScrollConve
       isPrimary: option === item.rec,
       isFolded: isFolding && n >= OPTIONS_FOLD_AT - 1
     })),
-    ...item.previewPage ? [action({ action: "previews", id }, previewsLabel(row.otherMachine), "local")] : [],
+    ...item.previewPage ? [action({ action: "previews", id }, previewsLabel(row.otherMachine, row.links ?? null), "local")] : [],
     ...stepActions,
     action({ action: "type", id, text: "" }, "Reply", "mark"),
     ...explainActions,
@@ -4424,7 +4497,8 @@ function inboxView({
   undoOut = [],
   collapsed = [],
   canScrollConversation = false,
-  otherMachine = null
+  otherMachine = null,
+  links = null
 }) {
   const isFindingId = (id) => ledger.findings.some((f) => f.id === id) || ledger.closedFindings.some((f) => f.id === id);
   const isItemId = (id) => ledger.items.some((i) => i.id === id) || ledger.closed.some((c) => c.id === id);
@@ -4548,8 +4622,9 @@ function inboxView({
       replyKind: item.kind === "question" ? "answer" : "reply",
       item,
       finding: null,
-      steps: stepsOf(item, sessionPrs, otherMachine),
-      otherMachine
+      steps: stepsOf(item, sessionPrs, otherMachine, links),
+      otherMachine,
+      links
     });
   };
   const questionRows = questions.map(itemRow);
@@ -5162,7 +5237,7 @@ var STORED_KEYS = new Set([
   "finding",
   "option"
 ]);
-function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}, canScrollConversation = false, inputs = NO_SYNC_INPUTS, otherMachine = null) {
+function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}, canScrollConversation = false, inputs = NO_SYNC_INPUTS, otherMachine = null, links = null) {
   const l = s.ledger;
   const lastActions = withoutStalePending(s.lastActions, now);
   const sync = viewSync(s, now, inputs);
@@ -5180,7 +5255,8 @@ function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}, canSc
     lastTypedMessageAt: s.presence.lastTypedMessageAt,
     collapsed,
     canScrollConversation,
-    otherMachine
+    otherMachine,
+    links
   });
   const prs = prTabOf(s, lastActions, now, holds, settleWindowMs, sync.gh);
   const rowIds = [...allRows(inbox).map((r) => r.id), GOAL_KEYS_ID];
@@ -5879,7 +5955,13 @@ function pressSending(c, b, at, view) {
   const isGoal = p.action === "type" && p.id === GOAL_KEYS_ID;
   const label = p.action !== "type" ? b?.label ?? "" : isGoal && view ? goalSubmitLabel(view.statusPage) : ROW_COPY.send;
   const reply = p.action === "type" && !isGoal ? p.text.trim() : undefined;
-  const options = { effects: d?.effects ?? [], label, kind: d?.kind ?? null, uiPressId: c.pressId };
+  const effects = d?.effects ?? [];
+  const options = {
+    effects: read?.links ? copiedEffects(effects, read.links) : effects,
+    label,
+    kind: d?.kind ?? null,
+    uiPressId: c.pressId
+  };
   return { target, options: reply === undefined ? options : { ...options, reply } };
 }
 var isLookMove = (e) => PERSON_EVENTS.has(e.type) && e.type !== "list-input" && e.type !== "edit-draft";
@@ -10714,7 +10796,7 @@ var readView = (read, now, holds, notes, machine) => withDialogRow(sessionView(r
   isReadFailed: read.isReadFailed,
   isFetchingPrs: read.isFetchingPrs,
   turnReadFailedAt: read.turnReadFailedAt
-}, machine === null ? null : { name: machine, projectFolder: read.projectFolder, recordsLookCopies: read.recordsLookCopies }), read.openDialog, read.envelope.agent);
+}, machine === null ? null : { name: machine, projectFolder: read.projectFolder, recordsLookCopies: read.recordsLookCopies }, read.links), read.openDialog, read.envelope.agent);
 function screenOf(followed, read, ui, o) {
   const unreachable = o.unreachable ?? null;
   const shown = messageOf(followed, read, unreachable);
@@ -13534,6 +13616,7 @@ function scopedPrButtons(row, hasPage) {
 }
 
 // src/draw-scoped-buttons.ts
+var isHereEffect = (e) => e.kind === "open" || e.kind === "copy";
 function isPressOut2(rowId, press, entry) {
   return entry?.queue.outs.some((o) => o.rowId === rowId && !o.shown && o.action === outAction2(press)) ?? false;
 }
@@ -13566,7 +13649,10 @@ function plannedButtons(planned, o) {
     }
     const { press, label, emphasis } = step;
     const id = idOf(press);
-    const opens = press.action === "pr-open" && o.openUrl ? [{ kind: "open", name: prName(press.ref, o.prNumber), target: o.openUrl }] : [];
+    const opened = press.action === "pr-open" && o.openUrl ? [{ kind: "open", name: prName(press.ref, o.prNumber), target: o.openUrl }] : [];
+    const read = entry?.held.read;
+    const links = read?.is === "read" ? read.links : null;
+    const opens = links ? copiedEffects(opened, links).filter(isHereEffect) : opened;
     actions.set(id, {
       id,
       sessionKey: o.sessionKey,
@@ -15510,6 +15596,7 @@ function readSession(text) {
     recordsLookCopies: file.recordsLookCopies === true,
     lastPress: lastPressOf2(file.lastPress),
     projectFolder: typeof file.projectFolder === "string" && file.projectFolder.startsWith("/") ? file.projectFolder : null,
+    links: linkModeField(file.links),
     isFetchingPrs: file.isFetchingPrs === true,
     isReadFailed: file.isReadFailed === true,
     isSendHeld: file.isSendHeld === true,
