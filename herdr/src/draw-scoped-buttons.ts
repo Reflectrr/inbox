@@ -1,8 +1,10 @@
 import { prName } from '../../core/domain/forge'
+import { copiedEffects } from '../../core/domain/link-mode'
 import type { Precondition } from '../../core/domain/preconditions'
 import type { RowPress } from '../../core/domain/presses'
 import { sessionDisplayName, type SessionKey } from '../../core/domain/session-tree'
 import type { PrPress } from '../../core/view/pr-press'
+import type { Effect } from '../../core/view/press-reducer'
 import type { ScopedPlanButton } from '../../core/view/scoped-plan'
 import type { Button } from './blocks'
 import { button } from './blocks'
@@ -10,6 +12,8 @@ import type { ScopedActionTarget } from './draw-scoped'
 import type { CachedSession } from './herdr-provider'
 import { outAction } from './out'
 import type { HereEffect } from './run-here'
+
+const isHereEffect = (e: Effect): e is HereEffect => e.kind === 'open' || e.kind === 'copy'
 
 /** Whether this button's own press is out, as the shared plans' `isOut` says, so a row's other buttons stay pressable. */
 function isPressOut(rowId: string, press: RowPress | PrPress, entry: CachedSession | undefined): boolean {
@@ -72,10 +76,14 @@ export function plannedButtons(
     }
     const { press, label, emphasis } = step
     const id = idOf(press)
-    const opens: HereEffect[] =
+    const opened: HereEffect[] =
       press.action === 'pr-open' && o.openUrl
         ? [{ kind: 'open', name: prName(press.ref, o.prNumber), target: o.openUrl }]
         : []
+    // A session whose host copies links copies the PR's link here too, as its single-session look does.
+    const read = entry?.held.read
+    const links = read?.is === 'read' ? read.links : null
+    const opens = links ? copiedEffects(opened, links).filter(isHereEffect) : opened
     actions.set(id, {
       id,
       sessionKey: o.sessionKey,

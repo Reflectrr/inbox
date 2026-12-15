@@ -59,16 +59,21 @@ const isUrl = (target: string) => /^https?:\/\//i.test(target)
 
 function absolute(path: string, mode: LinkMode): string {
   if (path.startsWith('/')) return path
-  if (path.startsWith('~/') && mode.home) return mode.home.replace(/\/$/, '') + path.slice(1)
+  if (path.startsWith('~/')) return mode.home ? mode.home.replace(/\/$/, '') + path.slice(1) : path
   if (!mode.folder) return path
 
   return `${mode.folder.replace(/\/$/, '')}/${path.replace(/^\.\//, '')}`
 }
 
-/** The link a copy puts on the clipboard for `target`: a link as it is, or a path's link from the mode's template. */
+/**
+ * The link a copy puts on the clipboard for `target`: a link as it is, or a path's link from the mode's template. A
+ * path with no home or folder to make it absolute copies as it is, since the template needs an absolute path.
+ */
 function linkOf(target: string, mode: LinkMode): string {
   if (isUrl(target)) return target
-  const path = absolute(target, mode).split('/').map(encodeURIComponent).join('/')
+  const full = absolute(target, mode)
+  if (!full.startsWith('/')) return target
+  const path = full.split('/').map(encodeURIComponent).join('/')
 
   return mode.template.split('{path}').join(path)
 }

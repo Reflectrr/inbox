@@ -5,6 +5,7 @@ import type { HerdrFile } from '../../core/remote/herdr-press-file'
 import { sessionFolder } from './mod-commands'
 import { later } from './mod-drawn'
 import { publishToHerdr } from './mod-herdr'
+import { loadLinkMode } from './mod-links'
 import { wakeLocalPresses } from './mod-local-presses'
 import { checkDelegatesIfDue } from './mod-pane-open'
 import type { Mod } from './mod-ports'
@@ -61,6 +62,8 @@ export async function publishStatus(m: PublishCalls, isEnding = false, isExit = 
         ])
 
         const root = (await sessionFolder(m.commands)) ?? ''
+        // The published file carries the copy mode, so the Herdr look must not read it before the config is read.
+        await loadLinkMode(m.commands)
 
         return {
           id: conversation.id,

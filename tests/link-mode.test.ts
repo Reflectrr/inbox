@@ -56,6 +56,14 @@ test('a file step copies its link from the template, with the path made absolute
   })
 })
 
+test('a path with no home or folder to make it absolute copies as it is', () => {
+  const bare: LinkMode = { template: 'file://{path}', home: null, folder: null }
+  expect(copiedHelps([{ kind: 'open', path: 'src/a.ts' }], bare)[0]).toMatchObject({ text: 'src/a.ts' })
+  expect(copiedHelps([{ kind: 'open', path: '~/x.md' }], { ...bare, folder: '/proj' })[0]).toMatchObject({
+    text: '~/x.md',
+  })
+})
+
 test('a link step copies the link as it is, several links copy as one, and a snippet step keeps its snippet alone', () => {
   expect(copiedHelps([{ kind: 'link', url: 'https://example.com/a?b=1', name: 'token page' }], MODE)).toEqual([
     { kind: 'copy', text: 'https://example.com/a?b=1', name: 'link to token page' },

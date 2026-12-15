@@ -36,6 +36,7 @@ import { runningSessions } from './mod/running-sessions'
 import { modCommandStore } from './mod/mod-command-log'
 import { INBOX_COMMAND_TEXT } from '../core/view/tabs'
 import { loadLinkMode } from './mod/mod-links'
+import { redraw } from './mod/mod-drawn'
 
 // The plugin directory accepts `$` passed only to a function declared at the top of this file, so the functions
 // below bind the engine calls the mod's modules make, and each hook hands them over in `modOf($)`.
@@ -264,8 +265,11 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const m = modOf($)
     await registerInboxCommand(m)
-    void loadLinkMode(m.commands)
     const r = await next(e)
+    // After `next`, so the session's root is known. A draw before the read ends drew the opens, so draw again.
+    void loadLinkMode(m.commands)
+      .then(mode => (mode ? redraw(m) : undefined))
+      .catch(() => undefined)
     await sessionStarted(m, e.isInteractive)
 
     return r

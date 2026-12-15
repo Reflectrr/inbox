@@ -21,3 +21,10 @@ A link copies as it is. A button that would open several links copies them
 all, one per line. The inbox reads the file when it loads, so run
 `/reload-plugins` after a change. The Herdr app pane follows the setting of
 the session it shows. Codex and omp do not read it.
+
+A file's path is made absolute before it goes into the template: `~/` starts
+from the home folder, and a relative path from the session's folder. A path
+that cannot be made absolute copies as it is. A `fileLink` without `{path}` is
+ignored, and files copy as `file://` links. A button that copies a snippet and
+opens a file copies the snippet alone, since one press puts one thing on the
+clipboard.
