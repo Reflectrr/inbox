@@ -20,6 +20,7 @@ import type { TabCell } from './draw'
 import { askBlockId, askRowBlock, rowFeedbackOf, scopedFieldOf } from './draw-scoped-ask'
 import { plannedButtons, rowPreconditions } from './draw-scoped-buttons'
 import { degradedBanners, drawScopedStatus, emptyTabBlock } from './draw-scoped-tree'
+import { freshnessBanners, type Freshness } from './freshness'
 import type { CachedSession } from './herdr-provider'
 import type { HereEffect } from './run-here'
 import type { LocalResult } from '../../types'
@@ -83,6 +84,8 @@ export function drawScopedScreen(o: {
   drafts?: ReadonlyMap<string, string>
   now: number
   lookup: (key: SessionKey) => CachedSession | undefined
+  /** The panel's own counts and read wait, which add a banner when they show it is out of date. */
+  freshness?: Freshness
 }): ScopedDrawResult {
   const { view, tab, selectedKey, now, lookup } = o
   const collapsedRows = o.collapsedRows ?? new Set<string>()
@@ -115,7 +118,7 @@ export function drawScopedScreen(o: {
     badge: tabBadge(t.id, counts),
     isSelected: t.id === tab,
   }))
-  const banners = degradedBanners(view)
+  const banners = [...degradedBanners(view), ...(o.freshness ? freshnessBanners(o.freshness, now) : [])]
 
   if (tab === 'overview') {
     for (const row of view.asks) registerAskReply(row)

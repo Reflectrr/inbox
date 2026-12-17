@@ -23,6 +23,7 @@ import { PressQueue } from './press-queue'
 import { ReadGate, heldAfter, type Held, type Unreachable } from './reads'
 import { readView } from './screen'
 import type { Place, ReadClock } from './place'
+import type { Freshness } from './freshness'
 
 type Read = Extract<ReadSession, { is: 'read' }>
 
@@ -113,6 +114,8 @@ export class HerdrProvider {
   private readonly reads = new ReadGate()
   private refreshing: Promise<boolean> | null = null
   private pendingRefresh: { isCheck: boolean } | null = null
+  private liveSessions = 0
+  private askedSince: number | null = null
 
   constructor(private readonly placeOn: PlaceFactory) {}
 
@@ -146,12 +149,14 @@ export class HerdrProvider {
     const keysBySessionId = new Map<string, SessionKey[]>()
     const coordinatorByDomain = new Map<string, SessionKey>()
     const domainCoordinators = new Map<string, SessionKey[]>()
+    const liveKeys = new Set<SessionKey>()
     const tabSessionCounts = agentsPerTab(rawTerminals, t => t.program?.agent === true)
     for (const t of labeled) {
       const sid = t.labels![SESSION_LABEL]!
       const machine = machineOf(t.address)
       const key = sessionKeyOf('herdr', machine ?? 'local', sid)
       keyByAddress.set(t.address, key)
+      if (t.program?.shell !== true) liveKeys.add(key)
       const list = keysBySessionId.get(sid)
       if (list) list.push(key)
       else keysBySessionId.set(sid, [key])
@@ -164,6 +169,8 @@ export class HerdrProvider {
         else domainCoordinators.set(domain, [key])
       }
     }
+
+    this.liveSessions = liveKeys.size
 
     const resolveRef = (raw: string | null | undefined, defaultMachine: string | null): SessionKey | null => {
       if (!raw) return null
@@ -192,6 +199,8 @@ export class HerdrProvider {
       const rawHome = t.labels?.[HOME_LABEL]
       const appHome = rawHome?.startsWith('/') ? rawHome : null
       const sessionKey = sessionKeyOf('herdr', machine ?? 'local', sessionId)
+      // A terminal at its shell that keeps the label of a session another terminal runs does not end that session.
+      if (t.program?.shell === true && liveKeys.has(sessionKey)) continue
       const tabId = t.labels?.['herdr.tab']
       const sharedTab = Boolean(tabId && (tabSessionCounts.get(tabId) ?? 0) > 1)
       const name = herdrSessionTitle({
@@ -251,7 +260,13 @@ export class HerdrProvider {
               role: role ?? prev.summary.role,
               explicitParentKey,
               nativeParentKey,
-              state: ended ? 'ended' : prev.held.unreachable ? 'unreachable' : prev.summary.state,
+              state: ended
+                ? 'ended'
+                : prev.held.unreachable
+                  ? 'unreachable'
+                  : prev.summary.state === 'ended'
+                    ? 'idle'
+                    : prev.summary.state,
             }
           }
           if (!ended) dirtyKeys.push(sessionKey)
@@ -331,8 +346,25 @@ export class HerdrProvider {
     })
   }
 
-  /** Reads all cached sessions (with `REMOTE_SUM` unchanged skip when `isCheck` is true), bounded to 4 concurrent reads. */
-  refresh(clock: ReadClock, isCheck = true, _now = Date.now()): Promise<boolean> {
+  /** Notes that a read of every session was asked for at `now`, so `freshness` can tell when none ends. */
+  noteAsked(now: number): void {
+    this.askedSince ??= now
+  }
+
+  /** The counts and read wait `freshnessBanners` compares, from the latest terminal list and the latest pass. */
+  freshness(): Freshness {
+    let shown = 0
+    for (const entry of this.sessions.values()) if (entry.summary.state !== 'ended') shown++
+
+    return { labelled: this.liveSessions, shown, askedSince: this.askedSince }
+  }
+
+  /**
+   * Reads all cached sessions (with `REMOTE_SUM` unchanged skip when `isCheck` is true), bounded to 4 concurrent reads.
+   * Each read that ends starts the wait `noteAsked` started again, and a pass that ends clears it.
+   */
+  refresh(clock: ReadClock, isCheck = true, now = Date.now()): Promise<boolean> {
+    this.noteAsked(now)
     if (this.refreshing) {
       this.pendingRefresh = { isCheck: (this.pendingRefresh?.isCheck ?? true) && isCheck }
       return this.refreshing.then(firstChanged => {
@@ -389,6 +421,7 @@ export class HerdrProvider {
             }
           } finally {
             this.reads.release(entry.sessionKey)
+            if (this.askedSince !== null) this.askedSince = Date.now()
           }
         }
       }
@@ -401,6 +434,7 @@ export class HerdrProvider {
     }
 
     const promise = work().finally(() => {
+      this.askedSince = null
       if (this.refreshing === promise) this.refreshing = null
     })
     this.refreshing = promise

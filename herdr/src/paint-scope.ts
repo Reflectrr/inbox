@@ -41,6 +41,7 @@ import {
 import type { Paint, Theme } from './paint-theme'
 import type { PressQueue } from './press-queue'
 import type { Followed } from './follow'
+import { freshnessWakeAt } from './freshness'
 import type { ReadSession } from '../../core/remote/herdr-read'
 import type { SessionView } from '../../core/view/session-view'
 import type { Unreachable } from './reads'
@@ -485,7 +486,8 @@ export function renderInboxView(
     },
   })
   host.boxes.drew()
-  const wakeAt = nextDrawAt(now, moved, [host.fades.drew(), held.nextAt, host.tabCounts.nextAt])
+  const unreadAt = pinned ? freshnessWakeAt(host.scopes.provider.freshness(), now) : null
+  const wakeAt = nextDrawAt(now, moved, [host.fades.drew(), held.nextAt, host.tabCounts.nextAt, unreadAt])
   if (wakeAt !== null) host.drawTimer = cx.timer.after(Math.max(0, wakeAt - now), c => c.notify())
 
   return drawn
