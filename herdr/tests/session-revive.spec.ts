@@ -48,3 +48,23 @@ test('a session that drops out and comes back at its shell, then resumes, counts
 
   expect(stateOf(provider)).toEqual(['idle'])
 })
+
+test('a session resumed in another terminal stays live while its old terminal keeps the label at its shell', () => {
+  const provider = new HerdrProvider(placeOn)
+  const oldShell = { ...terminal(true), address: 'm2/t9' }
+
+  provider.syncTerminals([terminal(false), oldShell], now)
+  expect(stateOf(provider)).toEqual(['idle'])
+  expect(provider.entryOf(provider.list(now).summaries[0]!.sessionKey)?.terminal).toBe('m2/t7')
+  expect(provider.freshness()).toMatchObject({ labelled: 1, shown: 1 })
+
+  expect(provider.syncTerminals([terminal(false), oldShell], now + 1)).toEqual([])
+  expect(provider.syncTerminals([oldShell, terminal(false)], now + 2)).toEqual([])
+})
+
+test('two live terminals that carry one session label count as one session', () => {
+  const provider = new HerdrProvider(placeOn)
+  provider.syncTerminals([terminal(false), { ...terminal(false), address: 'm2/t9' }], now)
+
+  expect(provider.freshness()).toMatchObject({ labelled: 1, shown: 1 })
+})

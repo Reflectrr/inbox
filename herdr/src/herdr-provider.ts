@@ -114,7 +114,7 @@ export class HerdrProvider {
   private readonly reads = new ReadGate()
   private refreshing: Promise<boolean> | null = null
   private pendingRefresh: { isCheck: boolean } | null = null
-  private labelled = 0
+  private liveSessions = 0
   private askedSince: number | null = null
 
   constructor(private readonly placeOn: PlaceFactory) {}
@@ -144,18 +144,19 @@ export class HerdrProvider {
       const sid = t.labels?.[SESSION_LABEL]
       return sid !== undefined && isSessionFile(`${sid}.json`)
     })
-    this.labelled = labeled.filter(t => t.program?.shell !== true).length
 
     const keyByAddress = new Map<string, SessionKey>()
     const keysBySessionId = new Map<string, SessionKey[]>()
     const coordinatorByDomain = new Map<string, SessionKey>()
     const domainCoordinators = new Map<string, SessionKey[]>()
+    const liveKeys = new Set<SessionKey>()
     const tabSessionCounts = agentsPerTab(rawTerminals, t => t.program?.agent === true)
     for (const t of labeled) {
       const sid = t.labels![SESSION_LABEL]!
       const machine = machineOf(t.address)
       const key = sessionKeyOf('herdr', machine ?? 'local', sid)
       keyByAddress.set(t.address, key)
+      if (t.program?.shell !== true) liveKeys.add(key)
       const list = keysBySessionId.get(sid)
       if (list) list.push(key)
       else keysBySessionId.set(sid, [key])
@@ -168,6 +169,8 @@ export class HerdrProvider {
         else domainCoordinators.set(domain, [key])
       }
     }
+
+    this.liveSessions = liveKeys.size
 
     const resolveRef = (raw: string | null | undefined, defaultMachine: string | null): SessionKey | null => {
       if (!raw) return null
@@ -196,6 +199,8 @@ export class HerdrProvider {
       const rawHome = t.labels?.[HOME_LABEL]
       const appHome = rawHome?.startsWith('/') ? rawHome : null
       const sessionKey = sessionKeyOf('herdr', machine ?? 'local', sessionId)
+      // A terminal at its shell that keeps the label of a session another terminal runs does not end that session.
+      if (t.program?.shell === true && liveKeys.has(sessionKey)) continue
       const tabId = t.labels?.['herdr.tab']
       const sharedTab = Boolean(tabId && (tabSessionCounts.get(tabId) ?? 0) > 1)
       const name = herdrSessionTitle({
@@ -351,12 +356,12 @@ export class HerdrProvider {
     let shown = 0
     for (const entry of this.sessions.values()) if (entry.summary.state !== 'ended') shown++
 
-    return { labelled: this.labelled, shown, askedSince: this.askedSince }
+    return { labelled: this.liveSessions, shown, askedSince: this.askedSince }
   }
 
   /**
    * Reads all cached sessions (with `REMOTE_SUM` unchanged skip when `isCheck` is true), bounded to 4 concurrent reads.
-   * A pass that ends clears the wait `noteAsked` started.
+   * Each read that ends starts the wait `noteAsked` started again, and a pass that ends clears it.
    */
   refresh(clock: ReadClock, isCheck = true, now = Date.now()): Promise<boolean> {
     this.noteAsked(now)
@@ -416,6 +421,7 @@ export class HerdrProvider {
             }
           } finally {
             this.reads.release(entry.sessionKey)
+            if (this.askedSince !== null) this.askedSince = Date.now()
           }
         }
       }

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { HOME_LABEL, SESSION_LABEL } from '../../core/remote/herdr-labels'
-import { UNREAD_AFTER_MS, freshnessBanners } from '../src/freshness'
+import { UNREAD_AFTER_MS, freshnessBanners, freshnessWakeAt } from '../src/freshness'
 import { HerdrProvider } from '../src/herdr-provider'
 
 const now = 1_000_000
@@ -39,12 +39,19 @@ test('a panel that matches Herdr and has read lately draws no banner', () => {
 })
 
 test('a panel that counts fewer sessions than Herdr lists says how many it shows', () => {
-  expect(leads({ labelled: 25, shown: 17, askedSince: null })).toEqual(['Showing 17 of 25 sessions.'])
+  expect(leads({ labelled: 25, shown: 17, askedSince: null })).toEqual(['Showing 17 of the 25 sessions Herdr lists.'])
 })
 
 test('a panel whose reads have not ended for a minute says how long', () => {
   expect(leads({ labelled: 3, shown: 3, askedSince: now - 61_000 })).toEqual(['Sessions not read for 61 seconds.'])
   expect(leads({ labelled: 3, shown: 3, askedSince: now - 5 * 60_000 })).toEqual(['Sessions not read for 5 minutes.'])
+})
+
+test('a panel that waits on a read redraws when the banner shows, then as its age grows', () => {
+  expect(freshnessWakeAt({ labelled: 1, shown: 1, askedSince: null }, now)).toBeNull()
+  expect(freshnessWakeAt({ labelled: 1, shown: 1, askedSince: now - 10_000 }, now)).toBe(now + UNREAD_AFTER_MS - 10_000)
+  expect(freshnessWakeAt({ labelled: 1, shown: 1, askedSince: now - 61_000 }, now)).toBe(now + 1_000)
+  expect(freshnessWakeAt({ labelled: 1, shown: 1, askedSince: now - 5 * 60_000 }, now)).toBe(now + 60_000)
 })
 
 test('the provider counts live labelled terminals and clears the read wait when a pass ends', async () => {
@@ -57,5 +64,26 @@ test('the provider counts live labelled terminals and clears the read wait when 
   expect(provider.freshness().askedSince).toBe(now)
 
   await provider.refresh(clock, true, now + 2)
+  expect(provider.freshness().askedSince).toBeNull()
+})
+
+test('each read that ends starts the read wait again, so a long pass that still reads draws no banner', async () => {
+  let answer = () => {}
+  const answered = new Promise<void>(resolve => (answer = resolve))
+  const provider = new HerdrProvider(() => ({
+    ...placeOn(),
+    read: async (sessionId: string) => {
+      if (sessionId === 's-t2') await answered
+      return { is: 'missing' as const }
+    },
+  }))
+  provider.syncTerminals([terminal('t1', false), terminal('t2', false)], now)
+
+  const pass = provider.refresh(clock, true, now - 120_000)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(provider.freshness().askedSince).not.toBe(now - 120_000)
+
+  answer()
+  await pass
   expect(provider.freshness().askedSince).toBeNull()
 })
