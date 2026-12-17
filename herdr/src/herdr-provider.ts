@@ -23,6 +23,7 @@ import { PressQueue } from './press-queue'
 import { ReadGate, heldAfter, type Held, type Unreachable } from './reads'
 import { readView } from './screen'
 import type { Place, ReadClock } from './place'
+import type { Freshness } from './freshness'
 
 type Read = Extract<ReadSession, { is: 'read' }>
 
@@ -113,6 +114,8 @@ export class HerdrProvider {
   private readonly reads = new ReadGate()
   private refreshing: Promise<boolean> | null = null
   private pendingRefresh: { isCheck: boolean } | null = null
+  private labelled = 0
+  private askedSince: number | null = null
 
   constructor(private readonly placeOn: PlaceFactory) {}
 
@@ -141,6 +144,7 @@ export class HerdrProvider {
       const sid = t.labels?.[SESSION_LABEL]
       return sid !== undefined && isSessionFile(`${sid}.json`)
     })
+    this.labelled = labeled.filter(t => t.program?.shell !== true).length
 
     const keyByAddress = new Map<string, SessionKey>()
     const keysBySessionId = new Map<string, SessionKey[]>()
@@ -251,7 +255,13 @@ export class HerdrProvider {
               role: role ?? prev.summary.role,
               explicitParentKey,
               nativeParentKey,
-              state: ended ? 'ended' : prev.held.unreachable ? 'unreachable' : prev.summary.state,
+              state: ended
+                ? 'ended'
+                : prev.held.unreachable
+                  ? 'unreachable'
+                  : prev.summary.state === 'ended'
+                    ? 'idle'
+                    : prev.summary.state,
             }
           }
           if (!ended) dirtyKeys.push(sessionKey)
@@ -331,8 +341,25 @@ export class HerdrProvider {
     })
   }
 
-  /** Reads all cached sessions (with `REMOTE_SUM` unchanged skip when `isCheck` is true), bounded to 4 concurrent reads. */
-  refresh(clock: ReadClock, isCheck = true, _now = Date.now()): Promise<boolean> {
+  /** Notes that a read of every session was asked for at `now`, so `freshness` can tell when none ends. */
+  noteAsked(now: number): void {
+    this.askedSince ??= now
+  }
+
+  /** The counts and read wait `freshnessBanners` compares, from the latest terminal list and the latest pass. */
+  freshness(): Freshness {
+    let shown = 0
+    for (const entry of this.sessions.values()) if (entry.summary.state !== 'ended') shown++
+
+    return { labelled: this.labelled, shown, askedSince: this.askedSince }
+  }
+
+  /**
+   * Reads all cached sessions (with `REMOTE_SUM` unchanged skip when `isCheck` is true), bounded to 4 concurrent reads.
+   * A pass that ends clears the wait `noteAsked` started.
+   */
+  refresh(clock: ReadClock, isCheck = true, now = Date.now()): Promise<boolean> {
+    this.noteAsked(now)
     if (this.refreshing) {
       this.pendingRefresh = { isCheck: (this.pendingRefresh?.isCheck ?? true) && isCheck }
       return this.refreshing.then(firstChanged => {
@@ -401,6 +428,7 @@ export class HerdrProvider {
     }
 
     const promise = work().finally(() => {
+      this.askedSince = null
       if (this.refreshing === promise) this.refreshing = null
     })
     this.refreshing = promise

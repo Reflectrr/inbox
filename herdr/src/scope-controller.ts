@@ -126,6 +126,7 @@ export class ScopeController {
    * draw or tick asks again.
    */
   private refresh(isCheck: boolean, cx: ScopeContext): void {
+    this.provider.noteAsked(Date.now())
     if (!this.refreshes.ask(EVERY_SESSION, isCheck)) return
     try {
       cx.spawn(async runCx => {
@@ -582,6 +583,7 @@ export class ScopeController {
       drafts: this.drafts,
       now,
       lookup: key => this.provider.entryOf(key),
+      freshness: this.provider.freshness(),
     })
   }
 }
