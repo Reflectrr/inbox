@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and core/. Do not edit.
-// Built at 2026-12-17T00:22:38.456Z. 668404 characters follow.
+// Built at 2026-12-17T00:35:29.229Z. 668993 characters follow.
 
 // src/main.ts
 import { View } from "gpui-kit";
@@ -12608,6 +12608,42 @@ function inboxScreenEl(args) {
   })).when(Boolean(overlay), (e) => e.relative().child(overlay));
 }
 
+// src/freshness.ts
+var UNREAD_AFTER_MS = 60000;
+var RELOAD_HINT = "Reload the panel: touch the file mods/inbox/main.js under the Herdr app home.";
+var ageText = (ms) => {
+  const seconds = Math.round(ms / 1000);
+  return seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
+};
+function freshnessBanners(f, now) {
+  const banners = [];
+  if (f.shown !== f.labelled) {
+    banners.push({
+      kind: "update-failed",
+      tone: "warning",
+      lead: `Showing ${f.shown} of the ${f.labelled} sessions Herdr lists.`,
+      body: `The count covers every machine, whatever the scope. ${RELOAD_HINT}`
+    });
+  }
+  if (f.askedSince !== null && now - f.askedSince >= UNREAD_AFTER_MS) {
+    banners.push({
+      kind: "update-failed",
+      tone: "warning",
+      lead: `Sessions not read for ${ageText(now - f.askedSince)}.`,
+      body: `What the panel shows may be out of date. ${RELOAD_HINT}`
+    });
+  }
+  return banners;
+}
+function freshnessWakeAt(f, now) {
+  if (f.askedSince === null)
+    return null;
+  const shownAt = f.askedSince + UNREAD_AFTER_MS;
+  if (now < shownAt)
+    return shownAt;
+  return now + (now - f.askedSince < 120000 ? 1000 : 60000);
+}
+
 // src/status-look.ts
 var LIST_INPUT_STEP_MS = 250;
 var LOOK_TICK_MS = 1000;
@@ -12850,7 +12886,8 @@ function renderInboxView(host, env, cx) {
     }
   });
   host.boxes.drew();
-  const wakeAt = nextDrawAt(now, moved, [host.fades.drew(), held.nextAt, host.tabCounts.nextAt]);
+  const unreadAt = pinned ? freshnessWakeAt(host.scopes.provider.freshness(), now) : null;
+  const wakeAt = nextDrawAt(now, moved, [host.fades.drew(), held.nextAt, host.tabCounts.nextAt, unreadAt]);
   if (wakeAt !== null)
     host.drawTimer = cx.timer.after(Math.max(0, wakeAt - now), (c) => c.notify());
   return drawn;
@@ -13898,34 +13935,6 @@ function drawScopedStatus(view, showQuietStatus, asks) {
   return blocks;
 }
 
-// src/freshness.ts
-var UNREAD_AFTER_MS = 60000;
-var RELOAD_HINT = "Reload the panel: touch the file mods/inbox/main.js under the Herdr app home.";
-var ageText = (ms) => {
-  const seconds = Math.round(ms / 1000);
-  return seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
-};
-function freshnessBanners(f, now) {
-  const banners = [];
-  if (f.shown !== f.labelled) {
-    banners.push({
-      kind: "update-failed",
-      tone: "warning",
-      lead: `Showing ${f.shown} of ${f.labelled} sessions.`,
-      body: `Herdr lists ${f.labelled} agents with an inbox. ${RELOAD_HINT}`
-    });
-  }
-  if (f.askedSince !== null && now - f.askedSince >= UNREAD_AFTER_MS) {
-    banners.push({
-      kind: "update-failed",
-      tone: "warning",
-      lead: `Sessions not read for ${ageText(now - f.askedSince)}.`,
-      body: `What the panel shows may be out of date. ${RELOAD_HINT}`
-    });
-  }
-  return banners;
-}
-
 // src/draw-scoped.ts
 function scopedRowMeta(lineage, sessionName, groupTitle, urgent, host, agent) {
   const fullLineage = [...lineage, sessionName].map((n) => sessionDisplayName(n));
@@ -14554,7 +14563,7 @@ class HerdrProvider {
   reads = new ReadGate;
   refreshing = null;
   pendingRefresh = null;
-  labelled = 0;
+  liveSessions = 0;
   askedSince = null;
   constructor(placeOn) {
     this.placeOn = placeOn;
@@ -14581,17 +14590,19 @@ class HerdrProvider {
       const sid = t.labels?.[SESSION_LABEL];
       return sid !== undefined && isSessionFile(`${sid}.json`);
     });
-    this.labelled = labeled.filter((t) => t.program?.shell !== true).length;
     const keyByAddress = new Map;
     const keysBySessionId = new Map;
     const coordinatorByDomain = new Map;
     const domainCoordinators = new Map;
+    const liveKeys = new Set;
     const tabSessionCounts = agentsPerTab(rawTerminals, (t) => t.program?.agent === true);
     for (const t of labeled) {
       const sid = t.labels[SESSION_LABEL];
       const machine = machineOf(t.address);
       const key = sessionKeyOf2("herdr", machine ?? "local", sid);
       keyByAddress.set(t.address, key);
+      if (t.program?.shell !== true)
+        liveKeys.add(key);
       const list = keysBySessionId.get(sid);
       if (list)
         list.push(key);
@@ -14608,6 +14619,7 @@ class HerdrProvider {
           domainCoordinators.set(domain, [key]);
       }
     }
+    this.liveSessions = liveKeys.size;
     const resolveRef = (raw, defaultMachine) => {
       if (!raw)
         return null;
@@ -14638,6 +14650,8 @@ class HerdrProvider {
       const rawHome = t.labels?.[HOME_LABEL];
       const appHome = rawHome?.startsWith("/") ? rawHome : null;
       const sessionKey = sessionKeyOf2("herdr", machine ?? "local", sessionId);
+      if (t.program?.shell === true && liveKeys.has(sessionKey))
+        continue;
       const tabId = t.labels?.["herdr.tab"];
       const sharedTab = Boolean(tabId && (tabSessionCounts.get(tabId) ?? 0) > 1);
       const name = herdrSessionTitle({
@@ -14767,7 +14781,7 @@ class HerdrProvider {
     for (const entry of this.sessions.values())
       if (entry.summary.state !== "ended")
         shown++;
-    return { labelled: this.labelled, shown, askedSince: this.askedSince };
+    return { labelled: this.liveSessions, shown, askedSince: this.askedSince };
   }
   refresh(clock, isCheck = true, now = Date.now()) {
     this.noteAsked(now);
@@ -14822,6 +14836,8 @@ class HerdrProvider {
             }
           } finally {
             this.reads.release(entry.sessionKey);
+            if (this.askedSince !== null)
+              this.askedSince = Date.now();
           }
         }
       };
