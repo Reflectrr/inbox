@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and core/. Do not edit.
-// Built at 2026-12-15T20:33:18.332Z. 666842 characters follow.
+// Built at 2026-12-17T00:22:38.456Z. 668404 characters follow.
 
 // src/main.ts
 import { View } from "gpui-kit";
@@ -13898,6 +13898,34 @@ function drawScopedStatus(view, showQuietStatus, asks) {
   return blocks;
 }
 
+// src/freshness.ts
+var UNREAD_AFTER_MS = 60000;
+var RELOAD_HINT = "Reload the panel: touch the file mods/inbox/main.js under the Herdr app home.";
+var ageText = (ms) => {
+  const seconds = Math.round(ms / 1000);
+  return seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
+};
+function freshnessBanners(f, now) {
+  const banners = [];
+  if (f.shown !== f.labelled) {
+    banners.push({
+      kind: "update-failed",
+      tone: "warning",
+      lead: `Showing ${f.shown} of ${f.labelled} sessions.`,
+      body: `Herdr lists ${f.labelled} agents with an inbox. ${RELOAD_HINT}`
+    });
+  }
+  if (f.askedSince !== null && now - f.askedSince >= UNREAD_AFTER_MS) {
+    banners.push({
+      kind: "update-failed",
+      tone: "warning",
+      lead: `Sessions not read for ${ageText(now - f.askedSince)}.`,
+      body: `What the panel shows may be out of date. ${RELOAD_HINT}`
+    });
+  }
+  return banners;
+}
+
 // src/draw-scoped.ts
 function scopedRowMeta(lineage, sessionName, groupTitle, urgent, host, agent) {
   const fullLineage = [...lineage, sessionName].map((n) => sessionDisplayName(n));
@@ -13939,7 +13967,7 @@ function drawScopedScreen(o) {
     badge: tabBadge(t.id, counts),
     isSelected: t.id === tab
   }));
-  const banners = degradedBanners(view);
+  const banners = [...degradedBanners(view), ...o.freshness ? freshnessBanners(o.freshness, now) : []];
   if (tab === "overview") {
     for (const row of view.asks)
       registerAskReply(row);
@@ -14526,6 +14554,8 @@ class HerdrProvider {
   reads = new ReadGate;
   refreshing = null;
   pendingRefresh = null;
+  labelled = 0;
+  askedSince = null;
   constructor(placeOn) {
     this.placeOn = placeOn;
   }
@@ -14551,6 +14581,7 @@ class HerdrProvider {
       const sid = t.labels?.[SESSION_LABEL];
       return sid !== undefined && isSessionFile(`${sid}.json`);
     });
+    this.labelled = labeled.filter((t) => t.program?.shell !== true).length;
     const keyByAddress = new Map;
     const keysBySessionId = new Map;
     const coordinatorByDomain = new Map;
@@ -14655,7 +14686,7 @@ class HerdrProvider {
               role: role ?? prev.summary.role,
               explicitParentKey,
               nativeParentKey,
-              state: ended ? "ended" : prev.held.unreachable ? "unreachable" : prev.summary.state
+              state: ended ? "ended" : prev.held.unreachable ? "unreachable" : prev.summary.state === "ended" ? "idle" : prev.summary.state
             };
           }
           if (!ended)
@@ -14728,7 +14759,18 @@ class HerdrProvider {
       unreachableWhy: unreachable?.why ?? null
     });
   }
-  refresh(clock, isCheck = true, _now = Date.now()) {
+  noteAsked(now) {
+    this.askedSince ??= now;
+  }
+  freshness() {
+    let shown = 0;
+    for (const entry of this.sessions.values())
+      if (entry.summary.state !== "ended")
+        shown++;
+    return { labelled: this.labelled, shown, askedSince: this.askedSince };
+  }
+  refresh(clock, isCheck = true, now = Date.now()) {
+    this.noteAsked(now);
     if (this.refreshing) {
       this.pendingRefresh = { isCheck: (this.pendingRefresh?.isCheck ?? true) && isCheck };
       return this.refreshing.then((firstChanged) => {
@@ -14788,6 +14830,7 @@ class HerdrProvider {
       return changed;
     };
     const promise = work().finally(() => {
+      this.askedSince = null;
       if (this.refreshing === promise)
         this.refreshing = null;
     });
@@ -15127,6 +15170,7 @@ class ScopeController {
       this.refresh(true, cx);
   }
   refresh(isCheck, cx) {
+    this.provider.noteAsked(Date.now());
     if (!this.refreshes.ask(EVERY_SESSION, isCheck))
       return;
     try {
@@ -15548,7 +15592,8 @@ class ScopeController {
       typing: this.typing,
       drafts: this.drafts,
       now,
-      lookup: (key) => this.provider.entryOf(key)
+      lookup: (key) => this.provider.entryOf(key),
+      freshness: this.provider.freshness()
     });
   }
 }
